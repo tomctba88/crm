@@ -21,6 +21,15 @@ import { normalizarCaminho } from '@/lib/tiny/categorias-produto'
 const TINY_BASE = 'https://api.tiny.com.br/api2'
 const PAUSA_MS = 1100 // ~55 req/min, com folga para o limite de 60 (a listagem traz 100 por página)
 
+// Produto do Tiny sem categoria é descartado — e, como nunca entra no banco,
+// voltaria a parecer "novo" em toda varredura. Guardamos quem já foi verificado
+// e só perguntamos de novo depois desta janela, caso tenham categorizado lá.
+const REVERIFICAR_SEM_CATEGORIA_DIAS = 30
+
+// A fila de pendentes chega a milhares de IDs; gravar o estado a cada produto
+// reescreveria esse JSON milhares de vezes. Grava de tantos em tantos.
+const GRAVAR_A_CADA = 25
+
 export type ResultadoSync = {
   fase: 'ocioso' | 'lista' | 'novos'
   paginasVarridas: number
@@ -42,6 +51,8 @@ type LinhaEstado = {
   atualizados: number
   novos: number
   ignorados: number
+  semCategoria: Set<string>
+  semCategoriaEm: string | null
 }
 
 const dormir = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -185,6 +196,13 @@ export async function sincronizarProdutos(
     )
   }
 
+  // O cache de "sem categoria" expira junto: passados os 30 dias, esvaziamos e
+  // todos voltam a ser perguntados uma vez.
+  const marcadoEm = estadoBruto?.sem_categoria_em ? new Date(estadoBruto.sem_categoria_em) : null
+  const expirou = marcadoEm
+    ? Date.now() - marcadoEm.getTime() > REVERIFICAR_SEM_CATEGORIA_DIAS * 24 * 3600 * 1000
+    : false
+
   const estado: LinhaEstado = {
     fase: estadoBruto?.fase ?? 'ocioso',
     ultima_pagina: estadoBruto?.ultima_pagina ?? 0,
@@ -193,9 +211,14 @@ export async function sincronizarProdutos(
     atualizados: estadoBruto?.atualizados ?? 0,
     novos: estadoBruto?.novos ?? 0,
     ignorados: estadoBruto?.ignorados ?? 0,
+    semCategoria: new Set<string>(
+      expirou || !Array.isArray(estadoBruto?.sem_categoria) ? [] : estadoBruto.sem_categoria
+    ),
+    semCategoriaEm: expirou ? null : (estadoBruto?.sem_categoria_em ?? null),
   }
 
   // Ciclo novo: 'ocioso' significa que o anterior terminou — recomeça do zero.
+  // O cache de sem-categoria NÃO é zerado aqui: ele é o que mantém o ciclo barato.
   if (estado.fase === 'ocioso') {
     estado.fase = 'lista'
     estado.ultima_pagina = 0
@@ -204,12 +227,24 @@ export async function sincronizarProdutos(
     estado.atualizados = 0
     estado.novos = 0
     estado.ignorados = 0
-    await admin.from('producao_sync_tiny').update({
+    const { error: erroReset } = await admin.from('producao_sync_tiny').update({
       fase: 'lista', ultima_pagina: 0, total_paginas: null, novos_pendentes: [],
       atualizados: 0, novos: 0, ignorados: 0,
+      sem_categoria: [...estado.semCategoria],
+      sem_categoria_em: estado.semCategoriaEm,
       iniciado_em: new Date().toISOString(), terminado_em: null,
       status: 'parcial', mensagem: 'Varrendo o catálogo…',
     }).eq('id', 1)
+
+    // Coluna sem_categoria só existe depois da 20240013.
+    if (erroReset) {
+      const semColuna = erroReset.code === 'PGRST204' || /sem_categoria/.test(erroReset.message || '')
+      throw new Error(
+        semColuna
+          ? 'Falta a migration 20240013_sync_tiny_sem_categoria.sql. Rode-a no SQL Editor do Supabase — sem ela o sync reconsultaria ~4.000 produtos sem categoria toda noite.'
+          : erroReset.message
+      )
+    }
   }
 
   // de-para das categorias, para a fase 'novos'
@@ -221,6 +256,7 @@ export async function sincronizarProdutos(
   }
 
   let paginasVarridas = 0
+  let processados = 0
 
   // ─── FASE 1 · LISTA ───────────────────────────────────────────────────────
   while (estado.fase === 'lista' && restaTempo()) {
@@ -256,7 +292,9 @@ export async function sincronizarProdutos(
             .update(camposDaListagem(p))
             .eq('id', linhaId)
           if (!error) estado.atualizados++
-        } else if (!estado.novos_pendentes.includes(tinyId)) {
+        } else if (!estado.semCategoria.has(tinyId) && !estado.novos_pendentes.includes(tinyId)) {
+          // Desconhecido e ainda não descartado por falta de categoria: vai para
+          // a fila do detalhe. Quem está no cache é pulado sem gastar chamada.
           estado.novos_pendentes.push(tinyId)
         }
       }
@@ -300,38 +338,53 @@ export async function sincronizarProdutos(
         if (error) throw new Error(error.message)
         estado.novos++
       } else {
-        // sem categoria na árvore → fica de fora da Produção, como combinado
+        // Sem categoria na árvore → fica de fora da Produção, como combinado,
+        // e entra no cache para não ser reconsultado em todo ciclo.
+        estado.semCategoria.add(tinyId)
         estado.ignorados++
       }
     } catch (e) {
       // Um produto problemático não pode travar o ciclo inteiro: conta como
-      // ignorado e segue. Ele reaparece na varredura do dia seguinte.
+      // ignorado e segue. Ele reaparece na varredura do dia seguinte (não vai
+      // para o cache: a falha pode ter sido momentânea).
       console.error(`sync produto ${tinyId}:`, e)
       estado.ignorados++
     }
 
     estado.novos_pendentes.shift()
+    processados++
 
-    await admin.from('producao_sync_tiny').update({
-      novos_pendentes: estado.novos_pendentes,
-      novos: estado.novos,
-      ignorados: estado.ignorados,
-      ultima_execucao: new Date().toISOString(),
-      mensagem: `Detalhando produtos novos… faltam ${estado.novos_pendentes.length}`,
-    }).eq('id', 1)
+    if (processados % GRAVAR_A_CADA === 0) {
+      await admin.from('producao_sync_tiny').update({
+        novos_pendentes: estado.novos_pendentes,
+        novos: estado.novos,
+        ignorados: estado.ignorados,
+        sem_categoria: [...estado.semCategoria],
+        sem_categoria_em: estado.semCategoriaEm ?? new Date().toISOString(),
+        ultima_execucao: new Date().toISOString(),
+        mensagem: `Detalhando produtos novos… faltam ${estado.novos_pendentes.length}`,
+      }).eq('id', 1)
+    }
   }
 
   // ─── Fechamento ───────────────────────────────────────────────────────────
   const concluido = estado.fase === 'novos' && estado.novos_pendentes.length === 0
   const segundos = Math.round((Date.now() - inicio) / 1000)
   const mensagem = concluido
-    ? `Sincronizado: ${estado.atualizados} atualizados, ${estado.novos} novos, ${estado.ignorados} ignorados por não ter categoria.`
+    ? `Sincronizado: ${estado.atualizados} atualizados, ${estado.novos} novos, ${estado.ignorados} ignorados por não ter categoria (${estado.semCategoria.size} no cache, não serão reconsultados por 30 dias).`
     : estado.fase === 'lista'
       ? `Parcial: varridas ${estado.ultima_pagina} de ${estado.total_paginas ?? '?'} páginas.`
       : `Parcial: faltam ${estado.novos_pendentes.length} produtos novos para detalhar.`
 
+  // Grava sempre no fim: a fase 2 só persiste de 25 em 25, então o que sobrou
+  // do último bloco precisa ser salvo aqui para a próxima execução continuar.
   await admin.from('producao_sync_tiny').update({
     fase: concluido ? 'ocioso' : estado.fase,
+    novos_pendentes: estado.novos_pendentes,
+    novos: estado.novos,
+    ignorados: estado.ignorados,
+    sem_categoria: [...estado.semCategoria],
+    sem_categoria_em: estado.semCategoriaEm ?? new Date().toISOString(),
     terminado_em: concluido ? new Date().toISOString() : null,
     ultima_execucao: new Date().toISOString(),
     status: concluido ? 'ok' : 'parcial',
