@@ -18,6 +18,18 @@ type Insumo = {
   ativo: boolean
 }
 
+type SyncEstado = {
+  fase: 'ocioso' | 'lista' | 'novos'
+  totalPaginas: number | null
+  paginasVarridas: number
+  atualizados: number
+  novos: number
+  ignorados: number
+  pendentes: number
+  concluido: boolean
+  mensagem: string
+}
+
 type Categoria = {
   id: number
   tiny_id: string
@@ -107,6 +119,8 @@ export default function ProdutosManager() {
   const [importando, setImportando] = useState(false)
   const [progressoImport, setProgressoImport] = useState<{ feito: number; total: number } | null>(null)
   const [sincronizandoCat, setSincronizandoCat] = useState(false)
+  const [sincronizandoProd, setSincronizandoProd] = useState(false)
+  const [progressoSync, setProgressoSync] = useState<SyncEstado | null>(null)
   const [soComCategoria, setSoComCategoria] = useState(true)
   const [categorias, setCategorias] = useState<Categoria[]>([])
   const [filtroCategoria, setFiltroCategoria] = useState('')
@@ -391,6 +405,41 @@ export default function ProdutosManager() {
     }
   }
 
+  // Sincroniza os produtos direto da API do Tiny. O servidor avança o que cabe
+  // no orçamento de tempo dele e devolve o progresso; repetimos até concluir.
+  // O mesmo motor roda sozinho no cron diário — este botão é para não esperar.
+  async function sincronizarProdutosTiny() {
+    setSincronizandoProd(true)
+    setProgressoSync(null)
+    try {
+      for (let volta = 0; volta < 400; volta++) {
+        const res = await fetch('/api/producao/produtos/sincronizar', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        })
+        const json = await res.json()
+        if (json.error) throw new Error(json.error)
+        setProgressoSync(json as SyncEstado)
+        if (json.concluido) {
+          flash('ok', json.mensagem)
+          await carregar()
+          return
+        }
+        // Nada avançou nesta volta: para em vez de ficar martelando a API.
+        if (json.paginasVarridas === 0 && json.pendentes > 0 && json.novos === 0 && json.ignorados === 0) {
+          throw new Error('A sincronização não avançou. Verifique o token do Tiny em Financeiro → Integrações.')
+        }
+      }
+      flash('erro', 'Sincronização interrompida: muitas voltas sem concluir. Rode de novo para continuar de onde parou.')
+    } catch (err) {
+      flash('erro', `Erro ao sincronizar produtos: ${(err as Error).message}`)
+    } finally {
+      setSincronizandoProd(false)
+      await carregar()
+    }
+  }
+
   async function onImportarArquivos(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files || [])
     if (files.length === 0) return
@@ -477,8 +526,11 @@ export default function ProdutosManager() {
           <p className="text-sm text-slate-500">Cadastro (formato Tiny), insumos, fichas técnicas e estoque</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button onClick={sincronizarCategorias} disabled={sincronizandoCat} className={btnSecundario}>
-            {sincronizandoCat ? 'Sincronizando…' : '⟳ Sincronizar categorias (Tiny)'}
+          <button onClick={sincronizarCategorias} disabled={sincronizandoCat || sincronizandoProd} className={btnSecundario}>
+            {sincronizandoCat ? 'Sincronizando…' : '⟳ Categorias (Tiny)'}
+          </button>
+          <button onClick={sincronizarProdutosTiny} disabled={sincronizandoProd || sincronizandoCat} className={btnSecundario}>
+            {sincronizandoProd ? 'Sincronizando…' : '⟳ Produtos (Tiny)'}
           </button>
           <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600" title="A planilha do Tiny traz 75% dos produtos com categoria; o resto fica de fora da Produção.">
             <input type="checkbox" checked={soComCategoria} onChange={(e) => setSoComCategoria(e.target.checked)} />
@@ -502,6 +554,28 @@ export default function ProdutosManager() {
           <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
             <div className="h-full bg-[#1b4fd6] transition-all" style={{ width: `${progressoImport.total > 0 ? Math.round((progressoImport.feito / progressoImport.total) * 100) : 0}%` }} />
           </div>
+        </div>
+      )}
+
+      {progressoSync && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
+          <div className="font-semibold">
+            {progressoSync.fase === 'lista'
+              ? `Varrendo o catálogo do Tiny… página ${progressoSync.paginasVarridas} de ${progressoSync.totalPaginas ?? '?'}`
+              : progressoSync.pendentes > 0
+                ? `Buscando o detalhe dos produtos novos… faltam ${progressoSync.pendentes.toLocaleString('pt-BR')}`
+                : 'Sincronização concluída'}
+          </div>
+          <div className="mt-0.5 text-xs">
+            {progressoSync.atualizados.toLocaleString('pt-BR')} atualizados · {progressoSync.novos.toLocaleString('pt-BR')} novos ·{' '}
+            {progressoSync.ignorados.toLocaleString('pt-BR')} sem categoria
+          </div>
+          {progressoSync.fase === 'novos' && progressoSync.pendentes > 0 && (
+            <div className="mt-1 text-xs text-blue-700">
+              O Tiny aceita ~60 consultas por minuto, então isso leva cerca de{' '}
+              {Math.max(1, Math.round(progressoSync.pendentes / 55))} min. Pode fechar a página: o cron diário continua de onde parar.
+            </div>
+          )}
         </div>
       )}
 
