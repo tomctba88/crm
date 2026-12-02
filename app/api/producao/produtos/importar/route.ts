@@ -2,10 +2,14 @@ import { NextResponse } from 'next/server'
 import { createClient as createAdminClient } from '@supabase/supabase-js'
 import { createClient as createServerClient } from '@/lib/supabase/server-client'
 import { mapearProduto, type LinhaTiny } from '@/lib/produtos/mapear'
+import { normalizarCaminho } from '@/lib/tiny/categorias-produto'
 
 // POST /api/producao/produtos/importar
 // Recebe um lote de linhas do Tiny e grava em producao_produtos.
 // Upsert manual por tiny_id (atualiza existentes, insere novos).
+// Resolve categoria_id pelo texto da coluna Categoria da planilha, casando com
+// a árvore sincronizada em producao_categorias.
+// Com somente_com_categoria=true, descarta as linhas sem categoria da árvore.
 export async function POST(req: Request) {
   try {
     const supabase = await createServerClient()
@@ -16,15 +20,40 @@ export async function POST(req: Request) {
 
     const body = await req.json().catch(() => ({}))
     const linhas: LinhaTiny[] = Array.isArray(body.produtos) ? body.produtos : []
-    if (linhas.length === 0) return NextResponse.json({ inseridos: 0, atualizados: 0 })
+    const somenteComCategoria = body.somente_com_categoria === true
+    if (linhas.length === 0) return NextResponse.json({ inseridos: 0, atualizados: 0, descartados: 0 })
 
     const admin = createAdminClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.SUPABASE_SERVICE_ROLE_KEY!
     )
 
-    const registros = linhas.map(mapearProduto).filter((r) => r.tiny_id)
-    if (registros.length === 0) return NextResponse.json({ inseridos: 0, atualizados: 0 })
+    // de-para caminho normalizado → id da categoria (são ~107 linhas)
+    const { data: cats } = await admin.from('producao_categorias').select('id, caminho_norm')
+    const mapaCategoria = new Map<string, number>()
+    for (const c of cats || []) {
+      const r = c as { id: number; caminho_norm: string }
+      mapaCategoria.set(r.caminho_norm, r.id)
+    }
+
+    if (somenteComCategoria && mapaCategoria.size === 0) {
+      return NextResponse.json(
+        { error: 'Nenhuma categoria sincronizada. Clique em "Sincronizar categorias (Tiny)" antes de importar.' },
+        { status: 400 }
+      )
+    }
+
+    const mapeados = linhas
+      .map(mapearProduto)
+      .filter((r) => r.tiny_id)
+      .map((r) => ({ ...r, categoria_id: mapaCategoria.get(normalizarCaminho(r.categoria || '')) ?? null }))
+
+    const registros = somenteComCategoria
+      ? mapeados.filter((r) => r.categoria_id !== null)
+      : mapeados
+    const descartados = mapeados.length - registros.length
+
+    if (registros.length === 0) return NextResponse.json({ inseridos: 0, atualizados: 0, descartados })
 
     // descobre quais tiny_id já existem
     const tinyIds = registros.map((r) => r.tiny_id as string)
@@ -54,7 +83,7 @@ export async function POST(req: Request) {
       if (error) return NextResponse.json({ error: error.message }, { status: 400 })
     }
 
-    return NextResponse.json({ inseridos: inserir.length, atualizados: atualizar.length })
+    return NextResponse.json({ inseridos: inserir.length, atualizados: atualizar.length, descartados })
   } catch (e) {
     console.error('ERRO import produtos:', e)
     return NextResponse.json({ error: 'Erro interno.' }, { status: 500 })

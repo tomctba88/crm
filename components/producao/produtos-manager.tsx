@@ -18,11 +18,21 @@ type Insumo = {
   ativo: boolean
 }
 
+type Categoria = {
+  id: number
+  tiny_id: string
+  descricao: string
+  caminho: string
+  nivel: number
+}
+
 type Produto = {
   id: number
   sku: string | null
   nome: string
   descricao: string | null
+  categoria: string | null
+  categoria_id: number | null
   tipo_produto_id: number | null
   comprimento_padrao: number | null
   largura_padrao: number | null
@@ -60,6 +70,13 @@ const ESCALONAMENTOS = [
   { valor: 'area', label: 'Escala com área (C×L)' },
 ]
 
+// "Moveis  Fabricados >> Soft 15mm >> Armários" → "Soft 15mm › Armários"
+// (aceita " > " da planilha e " >> " da API)
+function rotuloCategoria(caminho: string) {
+  const partes = caminho.replace(/>+/g, '>').split('>').map((p) => p.trim()).filter(Boolean)
+  return partes.slice(-2).join(' › ')
+}
+
 function fmt(n: number) {
   return Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 3 })
 }
@@ -89,6 +106,10 @@ export default function ProdutosManager() {
   const supabase = useMemo(() => createClient(), [])
   const [importando, setImportando] = useState(false)
   const [progressoImport, setProgressoImport] = useState<{ feito: number; total: number } | null>(null)
+  const [sincronizandoCat, setSincronizandoCat] = useState(false)
+  const [soComCategoria, setSoComCategoria] = useState(true)
+  const [categorias, setCategorias] = useState<Categoria[]>([])
+  const [filtroCategoria, setFiltroCategoria] = useState('')
   const [insumos, setInsumos] = useState<Insumo[]>([])
   const [produtos, setProdutos] = useState<Produto[]>([])
   const [tipos, setTipos] = useState<TipoProduto[]>([])
@@ -119,16 +140,18 @@ export default function ProdutosManager() {
   useEffect(() => { carregar() }, [])
 
   async function carregar() {
-    const [{ data: ins }, { data: prods }, { data: tp }, { data: fichas }, { data: est }] = await Promise.all([
+    const [{ data: ins }, { data: prods }, { data: tp }, { data: fichas }, { data: est }, { data: cats }] = await Promise.all([
       supabase.from('producao_insumos').select('id, sku, nome, descricao, unidade, ativo').order('nome'),
       supabase.from('producao_produtos').select('*, producao_tipos_produto(nome)').order('nome'),
       supabase.from('producao_tipos_produto').select('*').eq('ativo', true).order('nome'),
       supabase.from('producao_ficha_tecnica').select('produto_id, insumo_id, quantidade_padrao, custo_unitario'),
       supabase.from('producao_estoque_insumos').select('insumo_id, custo_unitario'),
+      supabase.from('producao_categorias').select('id, tiny_id, descricao, caminho, nivel').eq('ativo', true).order('caminho'),
     ])
     setInsumos((ins || []) as Insumo[])
     setProdutos((prods || []) as unknown as Produto[])
     setTipos(tp || [])
+    setCategorias((cats || []) as Categoria[])
 
     const custos: Record<number, number> = {}
     for (const e of est || []) {
@@ -348,6 +371,26 @@ export default function ProdutosManager() {
     await carregar()
   }
 
+  // Puxa a árvore de categorias do Tiny (1 chamada na API, roda em segundos).
+  async function sincronizarCategorias() {
+    setSincronizandoCat(true)
+    try {
+      const res = await fetch('/api/producao/categorias/sincronizar', { method: 'POST' })
+      const json = await res.json()
+      if (json.error) throw new Error(json.error)
+      flash(
+        'ok',
+        `Categorias sincronizadas: ${json.total} no total (${json.novas} novas, ${json.raizes} raízes)` +
+          (json.inativadas > 0 ? `, ${json.inativadas} inativadas` : '')
+      )
+      await carregar()
+    } catch (err) {
+      flash('erro', `Erro ao sincronizar categorias: ${(err as Error).message}`)
+    } finally {
+      setSincronizandoCat(false)
+    }
+  }
+
   async function onImportarArquivos(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files || [])
     if (files.length === 0) return
@@ -361,23 +404,28 @@ export default function ProdutosManager() {
         const ws = wb.Sheets[wb.SheetNames[0]]
         linhas = linhas.concat(XLSX.utils.sheet_to_json(ws, { defval: '' }) as Record<string, unknown>[])
       }
-      let feito = 0, inseridos = 0, atualizados = 0
+      let feito = 0, inseridos = 0, atualizados = 0, descartados = 0
       setProgressoImport({ feito: 0, total: linhas.length })
       for (let i = 0; i < linhas.length; i += LOTE_IMPORT) {
         const lote = linhas.slice(i, i + LOTE_IMPORT)
         const res = await fetch('/api/producao/produtos/importar', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ produtos: lote }),
+          body: JSON.stringify({ produtos: lote, somente_com_categoria: soComCategoria }),
         })
         const json = await res.json()
         if (json.error) throw new Error(json.error)
         inseridos += json.inseridos || 0
         atualizados += json.atualizados || 0
+        descartados += json.descartados || 0
         feito += lote.length
         setProgressoImport({ feito, total: linhas.length })
       }
-      flash('ok', `Importação concluída: ${inseridos} novos, ${atualizados} atualizados.`)
+      flash(
+        'ok',
+        `Importação concluída: ${inseridos} novos, ${atualizados} atualizados` +
+          (descartados > 0 ? `, ${descartados} ignorados por não ter categoria.` : '.')
+      )
       await carregar()
     } catch (err) {
       flash('erro', `Erro na importação: ${(err as Error).message}`)
@@ -389,18 +437,37 @@ export default function ProdutosManager() {
 
   const insumosAtivos = insumos.filter((i) => i.ativo)
 
+  // Filtrar por uma categoria traz também as filhas dela (escolher "Cadeiras"
+  // mostra Diretor, Executiva etc.), por prefixo do caminho.
+  const idsDaCategoria = useMemo(() => {
+    if (!filtroCategoria || filtroCategoria === 'sem') return null
+    const alvo = categorias.find((c) => String(c.id) === filtroCategoria)
+    if (!alvo) return null
+    const ids = new Set<number>()
+    for (const c of categorias) {
+      if (c.id === alvo.id || c.caminho.startsWith(`${alvo.caminho} >> `)) ids.add(c.id)
+    }
+    return ids
+  }, [filtroCategoria, categorias])
+
   const linhas: Linha[] = useMemo(() => {
     const arr: Linha[] = [
       ...insumos.map((ins) => ({ kind: 'insumo' as const, ins })),
       ...produtos.map((prod) => ({ kind: 'fabricado' as const, prod })),
     ]
-    const filtradas = filtro === 'todos' ? arr : arr.filter((l) => l.kind === filtro)
+    let filtradas = filtro === 'todos' ? arr : arr.filter((l) => l.kind === filtro)
+    // Insumos não têm categoria, então saem da lista quando há filtro de categoria
+    if (filtroCategoria === 'sem') {
+      filtradas = filtradas.filter((l) => l.kind === 'fabricado' && l.prod.categoria_id == null)
+    } else if (idsDaCategoria) {
+      filtradas = filtradas.filter((l) => l.kind === 'fabricado' && l.prod.categoria_id != null && idsDaCategoria.has(l.prod.categoria_id))
+    }
     return filtradas.sort((a, b) => {
       const na = a.kind === 'insumo' ? a.ins.nome : a.prod.nome
       const nb = b.kind === 'insumo' ? b.ins.nome : b.prod.nome
       return na.localeCompare(nb)
     })
-  }, [insumos, produtos, filtro])
+  }, [insumos, produtos, filtro, filtroCategoria, idsDaCategoria])
 
   return (
     <div className="space-y-5">
@@ -410,6 +477,13 @@ export default function ProdutosManager() {
           <p className="text-sm text-slate-500">Cadastro (formato Tiny), insumos, fichas técnicas e estoque</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button onClick={sincronizarCategorias} disabled={sincronizandoCat} className={btnSecundario}>
+            {sincronizandoCat ? 'Sincronizando…' : '⟳ Sincronizar categorias (Tiny)'}
+          </button>
+          <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600" title="A planilha do Tiny traz 75% dos produtos com categoria; o resto fica de fora da Produção.">
+            <input type="checkbox" checked={soComCategoria} onChange={(e) => setSoComCategoria(e.target.checked)} />
+            Só com categoria
+          </label>
           <label className={`${btnSecundario} cursor-pointer ${importando ? 'opacity-50 pointer-events-none' : ''}`}>
             {importando ? 'Importando…' : '⬆ Importar planilha (Tiny)'}
             <input type="file" accept=".xls,.xlsx" multiple className="hidden" disabled={importando} onChange={onImportarArquivos} />
@@ -437,17 +511,31 @@ export default function ProdutosManager() {
         </div>
       )}
 
-      {/* Filtro por tipo */}
-      <div className="flex gap-1">
-        {([['todos', 'Todos'], ['insumo', 'Insumos'], ['fabricado', 'Fabricados']] as const).map(([val, lbl]) => (
-          <button
-            key={val}
-            onClick={() => setFiltro(val)}
-            className={`rounded-xl px-3 py-1.5 text-sm font-semibold transition-colors ${filtro === val ? 'bg-[#0b1733] text-white' : 'border border-slate-300 text-slate-600 hover:bg-slate-50'}`}
-          >
-            {lbl}
-          </button>
-        ))}
+      {/* Filtro por tipo e por categoria */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex gap-1">
+          {([['todos', 'Todos'], ['insumo', 'Insumos'], ['fabricado', 'Fabricados']] as const).map(([val, lbl]) => (
+            <button
+              key={val}
+              onClick={() => setFiltro(val)}
+              className={`rounded-xl px-3 py-1.5 text-sm font-semibold transition-colors ${filtro === val ? 'bg-[#0b1733] text-white' : 'border border-slate-300 text-slate-600 hover:bg-slate-50'}`}
+            >
+              {lbl}
+            </button>
+          ))}
+        </div>
+        {categorias.length > 0 && (
+          <select value={filtroCategoria} onChange={(e) => setFiltroCategoria(e.target.value)} className={input}>
+            <option value="">Todas as categorias ({categorias.length})</option>
+            <option value="sem">— sem categoria —</option>
+            {categorias.map((c) => (
+              <option key={c.id} value={String(c.id)}>
+                {' '.repeat((c.nivel - 1) * 3)}
+                {c.descricao}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
 
       {/* Lista unificada */}
@@ -505,6 +593,9 @@ export default function ProdutosManager() {
                         <div className="text-xs text-slate-400">
                           {p.producao_tipos_produto?.nome || 'Sem tipo'} · {contagens[p.id] || 0} insumos
                         </div>
+                        {p.categoria && (
+                          <div className="text-xs text-slate-400">🏷 {rotuloCategoria(p.categoria)}</div>
+                        )}
                       </td>
                       <td className="py-2 pr-3"><span className="rounded-full bg-violet-100 px-2 py-0.5 text-xs font-semibold text-violet-800">Fabricado</span></td>
                       <td className="py-2 pr-3 text-slate-600">{p.comprimento_padrao && p.largura_padrao ? `${fmt(p.comprimento_padrao)}m × ${fmt(p.largura_padrao)}m` : '—'}</td>
