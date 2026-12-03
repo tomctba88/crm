@@ -1,6 +1,6 @@
 import { SupabaseClient } from '@supabase/supabase-js'
 
-function matchTipoProduto(produto: string | null, tipos: { id: number; nome: string }[]): number | null {
+export function matchTipoProduto(produto: string | null, tipos: { id: number; nome: string }[]): number | null {
   if (!produto) return tipos.find((t) => t.nome === 'Outros')?.id ?? null
   const lower = produto.toLowerCase()
   if (lower.includes('cadeira') || lower.includes('poltrona')) {

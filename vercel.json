@@ -3,6 +3,10 @@
     {
       "path": "/api/producao/produtos/sincronizar",
       "schedule": "0 6 * * *"
+    },
+    {
+      "path": "/api/producao/pedidos/sincronizar",
+      "schedule": "30 7 * * *"
     }
   ]
 }
