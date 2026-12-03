@@ -41,7 +41,17 @@ const STATUS_COR: Record<string, string> = {
   CANCELADO: 'bg-red-100 text-red-800',
 }
 
-const STATUS_LISTA = ['Todos', 'AGUARDANDO', 'EM_ANDAMENTO', 'QUALIDADE', 'CONCLUIDO', 'CANCELADO']
+// Subabas da lista, na ordem em que a ordem caminha na fábrica.
+// 'Todos' é o valor histórico do filtro — mantido para não mudar o
+// comportamento de quem já usava a tela.
+const ABAS: { valor: string; label: string }[] = [
+  { valor: 'Todos', label: 'Todas' },
+  { valor: 'AGUARDANDO', label: 'Aguardando' },
+  { valor: 'EM_ANDAMENTO', label: 'Em andamento' },
+  { valor: 'QUALIDADE', label: 'Qualidade' },
+  { valor: 'CONCLUIDO', label: 'Concluídas' },
+  { valor: 'CANCELADO', label: 'Canceladas' },
+]
 
 function formatDate(v: string | null) {
   if (!v) return '-'
@@ -146,19 +156,30 @@ export default function OrdensPage() {
 
   const hoje = new Date().toISOString().slice(0, 10)
 
-  const filtradas = useMemo(() => {
+  // A busca é aplicada antes das abas, para que a contagem de cada aba
+  // reflita o que a busca deixou na tela.
+  const encontradas = useMemo(() => {
+    if (!busca) return ordens
+    const b = busca.toLowerCase()
     return ordens.filter((o) => {
-      if (filtroStatus !== 'Todos' && o.status !== filtroStatus) return false
-      if (busca) {
-        const b = busca.toLowerCase()
-        const cliente = (o.leads?.nome_cliente || o.pedidos?.cliente_nome || '').toLowerCase()
-        const empresa = o.leads?.nome_empresa?.toLowerCase() || ''
-        const numeroTiny = (o.pedidos?.tiny_numero || '').toLowerCase()
-        if (!o.numero.toLowerCase().includes(b) && !cliente.includes(b) && !empresa.includes(b) && !numeroTiny.includes(b) && !(o.produto || '').toLowerCase().includes(b)) return false
-      }
-      return true
+      const cliente = (o.leads?.nome_cliente || o.pedidos?.cliente_nome || '').toLowerCase()
+      const empresa = o.leads?.nome_empresa?.toLowerCase() || ''
+      const numeroTiny = (o.pedidos?.tiny_numero || '').toLowerCase()
+      return o.numero.toLowerCase().includes(b) || cliente.includes(b) || empresa.includes(b) ||
+        numeroTiny.includes(b) || (o.produto || '').toLowerCase().includes(b)
     })
-  }, [ordens, busca, filtroStatus])
+  }, [ordens, busca])
+
+  const contagens = useMemo(() => {
+    const c: Record<string, number> = { Todos: encontradas.length }
+    for (const o of encontradas) c[o.status] = (c[o.status] || 0) + 1
+    return c
+  }, [encontradas])
+
+  const filtradas = useMemo(
+    () => (filtroStatus === 'Todos' ? encontradas : encontradas.filter((o) => o.status === filtroStatus)),
+    [encontradas, filtroStatus]
+  )
 
   const th = { padding: '11px 12px', textAlign: 'left' as const, borderBottom: '1px solid #e5e7eb', background: '#f9fafb', fontSize: '13px', fontWeight: 700 }
   const td = { padding: '11px 12px', borderBottom: '1px solid #f1f5f9', fontSize: '13px' }
@@ -214,6 +235,39 @@ export default function OrdensPage() {
         </div>
       )}
 
+      {/* Subabas por status, como na listagem do Tiny */}
+      <div className="flex flex-wrap items-center gap-1 border-b border-slate-200">
+        {ABAS.map((aba) => {
+          const ativa = filtroStatus === aba.valor
+          const qtd = contagens[aba.valor] || 0
+          return (
+            <button
+              key={aba.valor}
+              onClick={() => {
+                setFiltroStatus(aba.valor)
+                // A exclusão em lote age sobre a seleção, que pode conter
+                // ordens de outra aba — limpar evita apagar o que não está à vista.
+                setSelecionadas(new Set())
+              }}
+              className={`-mb-px flex items-center gap-2 border-b-2 px-4 py-2 text-sm font-semibold transition-colors ${
+                ativa
+                  ? 'border-[#1b4fd6] text-[#1b4fd6]'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              {aba.label}
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs font-bold ${
+                  ativa ? 'bg-blue-100 text-[#1b4fd6]' : 'bg-slate-100 text-slate-500'
+                }`}
+              >
+                {qtd}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+
       <div className="flex flex-wrap gap-3">
         <input
           type="text"
@@ -222,13 +276,6 @@ export default function OrdensPage() {
           onChange={(e) => setBusca(e.target.value)}
           className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-blue-500 w-full max-w-sm"
         />
-        <select
-          value={filtroStatus}
-          onChange={(e) => setFiltroStatus(e.target.value)}
-          className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-blue-500"
-        >
-          {STATUS_LISTA.map((s) => <option key={s}>{s}</option>)}
-        </select>
       </div>
 
       <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
