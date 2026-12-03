@@ -301,15 +301,22 @@ export async function sincronizarPedidos(
         // não faz sentido abrir ordem para venda cancelada.
         const cancelado = statusGlobal(texto(ped.situacao)) === 'CANCELADO'
         if (!cancelado) {
-          const antes = await admin
-            .from('producao_ordens')
-            .select('id')
-            .eq('pedido_id', salvo.id)
-            .limit(1)
-            .maybeSingle()
-          if (!antes.data) {
-            const ordem = await criarOrdemDoPedido(admin, salvo.id, salvo.descricao, salvo.prazo)
-            if (ordem) estado.ordens_criadas++
+          // try/catch próprio: falhar a ordem não pode apagar o fato de que o
+          // pedido foi gravado, mas também não pode passar em silêncio.
+          try {
+            const antes = await admin
+              .from('producao_ordens')
+              .select('id')
+              .eq('pedido_id', salvo.id)
+              .limit(1)
+              .maybeSingle()
+            if (!antes.data) {
+              await criarOrdemDoPedido(admin, salvo.id, salvo.descricao, salvo.prazo)
+              estado.ordens_criadas++
+            }
+          } catch (e) {
+            console.error(`OP do pedido ${tinyId}:`, e)
+            estado.erros++
           }
         }
       }
@@ -331,6 +338,54 @@ export async function sincronizarPedidos(
         ultima_execucao: new Date().toISOString(),
         mensagem: `Trazendo pedidos e gerando OPs… faltam ${estado.fila.length}`,
       }).eq('id', 1)
+    }
+  }
+
+  // ─── FASE 3 · ORDENS ÓRFÃS ────────────────────────────────────────────────
+  // Rede de segurança: pedido do Tiny que ficou sem OP (gravado numa execução
+  // em que a criação falhou) é recuperado aqui, sem depender de novo ciclo.
+  if (estado.fase === 'detalhe' && estado.fila.length === 0 && restaTempo()) {
+    const { data: pedidosTiny } = await admin
+      .from('pedidos')
+      .select('id, status_global')
+      .eq('origem', 'tiny')
+      .neq('status_global', 'CANCELADO')
+
+    const { data: comOrdem } = await admin
+      .from('producao_ordens')
+      .select('pedido_id')
+      .not('pedido_id', 'is', null)
+
+    const jaTem = new Set((comOrdem || []).map((o) => (o as { pedido_id: number }).pedido_id))
+    const orfaos = (pedidosTiny || [])
+      .map((p) => (p as { id: number }).id)
+      .filter((id) => !jaTem.has(id))
+
+    for (const pedidoId of orfaos) {
+      if (!restaTempo()) break
+      try {
+        const { data: itens } = await admin
+          .from('pedido_itens')
+          .select('descricao')
+          .eq('pedido_id', pedidoId)
+          .limit(1)
+        const { data: ped } = await admin
+          .from('pedidos')
+          .select('prazo_entrega')
+          .eq('id', pedidoId)
+          .maybeSingle()
+
+        await criarOrdemDoPedido(
+          admin,
+          pedidoId,
+          (itens?.[0] as { descricao: string | null } | undefined)?.descricao ?? null,
+          (ped as { prazo_entrega: string | null } | null)?.prazo_entrega ?? null
+        )
+        estado.ordens_criadas++
+      } catch (e) {
+        console.error(`OP órfã do pedido ${pedidoId}:`, e)
+        estado.erros++
+      }
     }
   }
 

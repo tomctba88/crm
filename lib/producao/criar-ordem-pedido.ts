@@ -7,6 +7,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { matchTipoProduto } from '@/lib/producao/criar-ordem'
+import { inserirOrdemComNumero } from '@/lib/producao/numero-ordem'
 
 type ItemPedido = {
   id: number
@@ -21,7 +22,7 @@ export async function criarOrdemDoPedido(
   pedidoId: number,
   descricaoProduto: string | null,
   dataPrevista: string | null
-): Promise<{ id: number } | null> {
+): Promise<{ id: number }> {
   // Idempotência pelo pedido: rodar o sync de novo não cria OP repetida.
   const { data: existente } = await admin
     .from('producao_ordens')
@@ -39,33 +40,21 @@ export async function criarOrdemDoPedido(
 
   const tipoProdutoId = matchTipoProduto(descricaoProduto, tipos || [])
 
-  // Mesmo formato de número das OPs do CRM (OP-0001, OP-0002, …)
-  const { count } = await admin
-    .from('producao_ordens')
-    .select('*', { count: 'exact', head: true })
-
+  // Numeração vem de inserirOrdemComNumero: o maior número já usado + 1, com
+  // nova tentativa em caso de colisão. Lança se não conseguir — quem chama
+  // precisa saber que a ordem não foi aberta.
   const agora = new Date().toISOString()
-  const { data: ordem, error } = await admin
-    .from('producao_ordens')
-    .insert({
-      numero: 'OP-' + String((count || 0) + 1).padStart(4, '0'),
-      pedido_id: pedidoId,
-      pos_venda_id: null,
-      tipo_produto_id: tipoProdutoId,
-      status: 'AGUARDANDO',
-      produto: descricaoProduto,
-      data_prevista: dataPrevista,
-      origem: 'tiny',
-      created_at: agora,
-      updated_at: agora,
-    })
-    .select('id')
-    .single()
-
-  if (error || !ordem) {
-    console.error('criarOrdemDoPedido:', error?.message)
-    return null
-  }
+  const ordem = await inserirOrdemComNumero(admin, {
+    pedido_id: pedidoId,
+    pos_venda_id: null,
+    tipo_produto_id: tipoProdutoId,
+    status: 'AGUARDANDO',
+    produto: descricaoProduto,
+    data_prevista: dataPrevista,
+    origem: 'tiny',
+    created_at: agora,
+    updated_at: agora,
+  })
 
   // Itens da OP = itens do pedido (base do volume, da curva ABC e do refugo)
   const { data: itens } = await admin

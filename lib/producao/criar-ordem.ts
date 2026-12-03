@@ -1,4 +1,5 @@
 import { SupabaseClient } from '@supabase/supabase-js'
+import { proximoNumeroOrdem } from '@/lib/producao/numero-ordem'
 
 export function matchTipoProduto(produto: string | null, tipos: { id: number; nome: string }[]): number | null {
   if (!produto) return tipos.find((t) => t.nome === 'Outros')?.id ?? null
@@ -80,12 +81,10 @@ export async function criarOrdemProducao(
 
   const tipoProdutoId = matchTipoProduto(produto, tipos || [])
 
-  // Gera número da ordem (OP-0001, OP-0002, ...)
-  const { count } = await admin
-    .from('producao_ordens')
-    .select('*', { count: 'exact', head: true })
-
-  const numero = 'OP-' + String((count || 0) + 1).padStart(4, '0')
+  // Número da ordem: o maior já usado + 1. Era count+1, que ignora buracos de
+  // numeração — com OPs indo até OP-0034 e só 31 linhas, batia em número
+  // existente e o insert morria no UNIQUE sem criar a ordem.
+  const numero = await proximoNumeroOrdem(admin)
 
   // Cria a ordem
   const { data: novaOrdem, error } = await admin
