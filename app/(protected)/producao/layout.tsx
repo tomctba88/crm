@@ -5,7 +5,8 @@ import { usePathname } from 'next/navigation'
 
 const abas = [
   { href: '/producao', label: 'Dashboard', exact: true },
-  { href: '/producao/ordens', label: 'Ordens' },
+  { href: '/producao/ordens/cadeiras', label: 'OP Cadeiras' },
+  { href: '/producao/ordens/moveis', label: 'OP Móveis' },
   { href: '/producao/apontamentos', label: 'Apontamentos' },
   { href: '/producao/relatorios', label: 'Relatórios' },
   { href: '/producao/produtos', label: 'Produtos' },

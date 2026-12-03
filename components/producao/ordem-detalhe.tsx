@@ -226,7 +226,7 @@ export default function OrdemDetalhe({ ordemId }: { ordemId: number }) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-3 flex-wrap">
-            <Link href="/producao/ordens" className="text-sm text-slate-400 hover:text-slate-600">← Ordens</Link>
+            <Link href={eMarcenaria ? '/producao/ordens/moveis' : '/producao/ordens/cadeiras'} className="text-sm text-slate-400 hover:text-slate-600">← Ordens</Link>
             <h1 className="text-2xl font-black text-[#0b1733]">{ordem.numero}</h1>
             <span className={`rounded-full px-3 py-1 text-xs font-bold ${COR_STATUS[ordem.status] || ''}`}>
               {ordem.status.replace('_', ' ')}
