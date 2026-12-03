@@ -56,7 +56,29 @@ export type ItemParaLinha = {
   } | null
 }
 
+// Escolha manual guardada em producao_ordens.linha (NULL = automático)
+export type LinhaManual = Linha | 'ambas' | null
+
+export function linhasDaEscolha(escolha: LinhaManual | undefined): Set<Linha> | null {
+  if (escolha === 'cadeiras' || escolha === 'moveis') return new Set([escolha])
+  if (escolha === 'ambas') return new Set<Linha>(['cadeiras', 'moveis'])
+  return null
+}
+
 export function linhasDaOrdem(ordem: {
+  produto: string | null
+  linha?: LinhaManual
+  producao_tipos_produto: { nome: string } | null
+  producao_ordem_itens: ItemParaLinha[] | null
+}): Set<Linha> {
+  // 0. Transferência manual vence o cálculo
+  const manual = linhasDaEscolha(ordem.linha)
+  if (manual) return manual
+
+  return linhasAutomaticas(ordem)
+}
+
+export function linhasAutomaticas(ordem: {
   produto: string | null
   producao_tipos_produto: { nome: string } | null
   producao_ordem_itens: ItemParaLinha[] | null

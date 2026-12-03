@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { calcularQuantidade } from '@/lib/producao/calcular-materiais'
 import OrdemItens from '@/components/producao/ordem-itens'
 import OrdemPecas from '@/components/producao/ordem-pecas'
+import OrdemLinha from '@/components/producao/ordem-linha'
+import type { Linha } from '@/lib/producao/linha-ordem'
 
 type Etapa = { id: number; nome: string; sequencia: number; status: string; responsavel: string | null; data_inicio: string | null; data_conclusao: string | null; observacoes: string | null }
 type Ordem = {
@@ -61,6 +63,7 @@ export default function OrdemDetalhe({ ordemId }: { ordemId: number }) {
   const [produtos, setProdutos] = useState<ProdutoOpcao[]>([])
   const [materiais, setMateriais] = useState<MaterialCalculado[]>([])
   const [baixando, setBaixando] = useState(false)
+  const [linhas, setLinhas] = useState<Set<Linha> | null>(null)
 
   async function carregar() {
     const { data: ordemData } = await supabase
@@ -226,7 +229,13 @@ export default function OrdemDetalhe({ ordemId }: { ordemId: number }) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-3 flex-wrap">
-            <Link href={eMarcenaria ? '/producao/ordens/moveis' : '/producao/ordens/cadeiras'} className="text-sm text-slate-400 hover:text-slate-600">← Ordens</Link>
+            <Link
+              href={
+                (linhas ? linhas.size === 1 && linhas.has('moveis') : eMarcenaria)
+                  ? '/producao/ordens/moveis'
+                  : '/producao/ordens/cadeiras'
+              }
+              className="text-sm text-slate-400 hover:text-slate-600">← Ordens</Link>
             <h1 className="text-2xl font-black text-[#0b1733]">{ordem.numero}</h1>
             <span className={`rounded-full px-3 py-1 text-xs font-bold ${COR_STATUS[ordem.status] || ''}`}>
               {ordem.status.replace('_', ' ')}
@@ -316,6 +325,8 @@ export default function OrdemDetalhe({ ordemId }: { ordemId: number }) {
 
         {/* Painel lateral */}
         <div className="space-y-4">
+          <OrdemLinha ordemId={ordemId} onMudar={setLinhas} />
+
           {/* Info da ordem */}
           <div className={card}>
             <h2 className="mb-3 text-base font-bold text-[#0b1733]">Detalhes</h2>

@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase/browser-client'
 import Link from 'next/link'
-import { linhasDaOrdem, type ItemParaLinha, type Linha } from '@/lib/producao/linha-ordem'
+import { linhasDaOrdem, type ItemParaLinha, type Linha, type LinhaManual } from '@/lib/producao/linha-ordem'
+
+const NOME_LINHA: Record<Linha, string> = { cadeiras: 'OP Cadeiras', moveis: 'OP Móveis' }
 
 const TITULO_LINHA: Record<Linha, string> = {
   cadeiras: 'Ordens de Produção · Cadeiras',
@@ -26,6 +28,7 @@ type Ordem = {
   producao_tipos_produto: { nome: string } | null
   producao_ordem_itens: ItemParaLinha[] | null
   // calculado no cliente a partir das categorias dos itens
+  linha?: LinhaManual
   linhas: Set<Linha>
 }
 
@@ -77,20 +80,56 @@ export default function OrdensLista({ linha }: { linha: Linha }) {
   const [filtroStatus, setFiltroStatus] = useState('Todos')
   const [selecionadas, setSelecionadas] = useState<Set<number>>(new Set())
   const [excluindo, setExcluindo] = useState(false)
+  const [transferindo, setTransferindo] = useState(false)
+  const [colunaLinha, setColunaLinha] = useState(true)
   const [sincronizando, setSincronizando] = useState(false)
   const [progresso, setProgresso] = useState<ProgressoSync | null>(null)
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'erro'; texto: string } | null>(null)
 
   async function carregar() {
-    const { data, error } = await supabase
+    const base = 'id,numero,status,produto,responsavel,data_prevista,data_conclusao,created_at,origem,leads(nome_cliente,nome_empresa),pedidos(cliente_nome,tiny_numero),producao_tipos_produto(nome),producao_ordem_itens(descricao,producao_produtos(categoria,producao_categorias(caminho)))'
+    const comColuna = await supabase
       .from('producao_ordens')
-      .select('id,numero,status,produto,responsavel,data_prevista,data_conclusao,created_at,origem,leads(nome_cliente,nome_empresa),pedidos(cliente_nome,tiny_numero),producao_tipos_produto(nome),producao_ordem_itens(descricao,producao_produtos(categoria,producao_categorias(caminho)))')
+      .select(`${base},linha`)
       .order('id', { ascending: false })
+    let data: unknown[] | null = comColuna.data
+    let error = comColuna.error
+    // Migration 20240017 ainda não rodada: a coluna linha não existe. A lista
+    // segue no automático, só a transferência fica indisponível.
+    const semColuna = !!error && /linha/.test(error.message)
+    if (semColuna) {
+      const semLinha = await supabase.from('producao_ordens').select(base).order('id', { ascending: false })
+      data = semLinha.data
+      error = semLinha.error
+    }
+    setColunaLinha(!semColuna)
     if (error) setAviso({ tipo: 'erro', texto: `Erro ao carregar ordens: ${error.message}` })
     const comLinha = ((data || []) as unknown as Ordem[]).map((o) => ({ ...o, linhas: linhasDaOrdem(o) }))
     // Sem linha identificada a OP aparece nas duas abas (marcada), para não sumir
     setOrdens(comLinha.filter((o) => o.linhas.size === 0 || o.linhas.has(linha)))
     setLoading(false)
+  }
+
+  // Transfere as selecionadas para a outra aba. A escolha fica gravada na OP
+  // e vale no lugar do cálculo pela categoria.
+  async function transferirSelecionadas() {
+    const ids = [...selecionadas]
+    if (ids.length === 0) return
+    const destino: Linha = linha === 'cadeiras' ? 'moveis' : 'cadeiras'
+    setTransferindo(true)
+    setAviso(null)
+    const { error } = await supabase
+      .from('producao_ordens')
+      .update({ linha: destino, updated_at: new Date().toISOString() })
+      .in('id', ids)
+    if (error) {
+      setAviso({ tipo: 'erro', texto: `Erro ao transferir: ${error.message}` })
+    } else {
+      setAviso({ tipo: 'ok', texto: `${ids.length} ordem(ns) transferida(s) para ${NOME_LINHA[destino]}.` })
+      setSelecionadas(new Set())
+      await carregar()
+    }
+    setTransferindo(false)
   }
 
   useEffect(() => {
@@ -205,6 +244,16 @@ export default function OrdensLista({ linha }: { linha: Linha }) {
           <p className="text-sm text-slate-500">{loading ? 'Carregando...' : `${filtradas.length} ordem(s) exibida(s)`}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+        {selecionadas.size > 0 && colunaLinha && (
+          <button
+            onClick={transferirSelecionadas}
+            disabled={transferindo}
+            title="Move as ordens selecionadas para a outra aba"
+            className="rounded-xl border border-blue-300 bg-blue-50 px-4 py-2 text-sm font-semibold text-[#1b4fd6] hover:bg-blue-100 disabled:opacity-50"
+          >
+            {transferindo ? 'Transferindo…' : `⇄ Transferir ${selecionadas.size} para ${linha === 'cadeiras' ? 'Móveis' : 'Cadeiras'}`}
+          </button>
+        )}
         {selecionadas.size > 0 && (
           <button
             onClick={excluirSelecionadas}
@@ -333,6 +382,11 @@ export default function OrdensLista({ linha }: { linha: Linha }) {
                   </td>
                   <td style={td}>
                     {o.produto || '-'}
+                    {o.linha && (
+                      <div className="text-xs text-blue-500" title="A aba desta ordem foi escolhida à mão; dá para voltar ao automático na tela da ordem">
+                        transferida à mão
+                      </div>
+                    )}
                     {o.linhas.size === 2 && (
                       <div className="text-xs text-slate-400">
                         também em {linha === 'cadeiras' ? 'Móveis' : 'Cadeiras'}
