@@ -28,6 +28,7 @@ export type ResultadoSyncPedidos = {
   pedidosNovos: number
   pedidosAtualizados: number
   ordensCriadas: number
+  ordensAtualizadas: number
   erros: number
   pendentes: number
   concluido: boolean
@@ -73,6 +74,17 @@ function statusGlobal(situacao: string | null): string {
   return 'VENDIDO'
 }
 
+// Situação do pedido no Tiny → status da ORDEM DE PRODUÇÃO.
+// Venda entregue, enviada ou pronta para envio significa produção terminada;
+// sem isso a fila nasceria com centenas de ordens de coisa já entregue.
+// Status válidos da OP: AGUARDANDO, EM_ANDAMENTO, QUALIDADE, CONCLUIDO, CANCELADO.
+export function statusDaOrdem(situacao: string | null): string {
+  const s = (situacao || '').toLowerCase()
+  if (s.includes('entregue') || s.includes('enviado') || s.includes('pronto')) return 'CONCLUIDO'
+  if (s.includes('preparando') || s.includes('faturado')) return 'EM_ANDAMENTO'
+  return 'AGUARDANDO'
+}
+
 async function chamarTiny(
   token: string,
   endpoint: string,
@@ -104,7 +116,15 @@ async function chamarTiny(
 async function gravarPedido(
   admin: SupabaseClient,
   ped: Record<string, unknown>
-): Promise<{ id: number; novo: boolean; descricao: string | null; prazo: string | null; gerarOp: boolean } | null> {
+): Promise<{
+  id: number
+  novo: boolean
+  descricao: string | null
+  prazo: string | null
+  gerarOp: boolean
+  statusOrdem: string
+  dataConclusao: string | null
+} | null> {
   const tinyId = String(ped.id ?? '')
   if (!tinyId) return null
 
@@ -125,6 +145,9 @@ async function gravarPedido(
     uf: texto(entrega.uf) ?? texto(cliente.uf),
     cidade: texto(entrega.cidade) ?? texto(cliente.cidade),
     data_pedido: dataBrParaISO(ped.data_pedido),
+    data_entrega: dataBrParaISO(ped.data_entrega),
+    data_envio: dataBrParaISO(ped.data_envio),
+    data_faturamento: dataBrParaISO(ped.data_faturamento),
     prazo_entrega: prazo,
     valor_produtos: num(ped.total_produtos),
     valor_frete: num(ped.valor_frete),
@@ -190,7 +213,20 @@ async function gravarPedido(
     descricaoPrincipal = texto(itens[0].descricao)
   }
 
-  return { id: pedidoId, novo: !jaExiste, descricao: descricaoPrincipal, prazo, gerarOp }
+  // Ordem concluída fecha com a data real do Tiny, na ordem em que a produção
+  // de fato terminou: entrega, senão envio, senão faturamento.
+  const dataConclusao =
+    dataBrParaISO(ped.data_entrega) ?? dataBrParaISO(ped.data_envio) ?? dataBrParaISO(ped.data_faturamento)
+
+  return {
+    id: pedidoId,
+    novo: !jaExiste,
+    descricao: descricaoPrincipal,
+    prazo,
+    gerarOp,
+    statusOrdem: statusDaOrdem(situacao),
+    dataConclusao,
+  }
 }
 
 export async function sincronizarPedidos(
@@ -225,6 +261,7 @@ export async function sincronizarPedidos(
     pedidos_novos: bruto?.pedidos_novos ?? 0,
     pedidos_atualizados: bruto?.pedidos_atualizados ?? 0,
     ordens_criadas: bruto?.ordens_criadas ?? 0,
+    ordens_atualizadas: bruto?.ordens_atualizadas ?? 0,
     erros: bruto?.erros ?? 0,
   }
 
@@ -236,10 +273,11 @@ export async function sincronizarPedidos(
     estado.pedidos_novos = 0
     estado.pedidos_atualizados = 0
     estado.ordens_criadas = 0
+    estado.ordens_atualizadas = 0
     estado.erros = 0
     await admin.from('producao_sync_pedidos').update({
       fase: 'lista', ultima_pagina: 0, total_paginas: null, fila: [],
-      pedidos_novos: 0, pedidos_atualizados: 0, ordens_criadas: 0, erros: 0,
+      pedidos_novos: 0, pedidos_atualizados: 0, ordens_criadas: 0, ordens_atualizadas: 0, erros: 0,
       iniciado_em: new Date().toISOString(), terminado_em: null,
       status: 'parcial', mensagem: 'Buscando pedidos no Tiny…',
     }).eq('id', 1)
@@ -309,13 +347,41 @@ export async function sincronizarPedidos(
           try {
             const antes = await admin
               .from('producao_ordens')
-              .select('id')
+              .select('id, status, status_sync, data_conclusao')
               .eq('pedido_id', salvo.id)
               .limit(1)
               .maybeSingle()
+
             if (!antes.data) {
-              await criarOrdemDoPedido(admin, salvo.id, salvo.descricao, salvo.prazo)
+              await criarOrdemDoPedido(
+                admin, salvo.id, salvo.descricao, salvo.prazo, salvo.statusOrdem, salvo.dataConclusao
+              )
               estado.ordens_criadas++
+            } else {
+              // A ordem acompanha o pedido no Tiny — mas só enquanto ninguém
+              // mexeu nela aqui. status <> status_sync significa alteração
+              // manual, e manual sempre vence.
+              const o = antes.data as {
+                id: number; status: string; status_sync: string | null; data_conclusao: string | null
+              }
+              const intocada = o.status_sync !== null && o.status === o.status_sync
+              if (intocada && o.status !== salvo.statusOrdem) {
+                await admin.from('producao_ordens').update({
+                  status: salvo.statusOrdem,
+                  status_sync: salvo.statusOrdem,
+                  data_conclusao:
+                    salvo.statusOrdem === 'CONCLUIDO' ? (o.data_conclusao ?? salvo.dataConclusao) : null,
+                  updated_at: new Date().toISOString(),
+                }).eq('id', o.id)
+                estado.ordens_atualizadas++
+              } else if (intocada && o.status === 'CONCLUIDO' && !o.data_conclusao && salvo.dataConclusao) {
+                // Fecha a data das ordens que o backfill da migration concluiu
+                // sem saber a data de entrega.
+                await admin.from('producao_ordens')
+                  .update({ data_conclusao: salvo.dataConclusao, updated_at: new Date().toISOString() })
+                  .eq('id', o.id)
+                estado.ordens_atualizadas++
+              }
             }
           } catch (e) {
             console.error(`OP do pedido ${tinyId}:`, e)
@@ -337,6 +403,7 @@ export async function sincronizarPedidos(
         pedidos_novos: estado.pedidos_novos,
         pedidos_atualizados: estado.pedidos_atualizados,
         ordens_criadas: estado.ordens_criadas,
+        ordens_atualizadas: estado.ordens_atualizadas,
         erros: estado.erros,
         ultima_execucao: new Date().toISOString(),
         mensagem: `Trazendo pedidos e gerando OPs… faltam ${estado.fila.length}`,
@@ -380,15 +447,25 @@ export async function sincronizarPedidos(
           .limit(1)
         const { data: ped } = await admin
           .from('pedidos')
-          .select('prazo_entrega')
+          .select('prazo_entrega, situacao_tiny, data_entrega, data_envio, data_faturamento')
           .eq('id', pedidoId)
           .maybeSingle()
+
+        const p = ped as {
+          prazo_entrega: string | null
+          situacao_tiny: string | null
+          data_entrega: string | null
+          data_envio: string | null
+          data_faturamento: string | null
+        } | null
 
         await criarOrdemDoPedido(
           admin,
           pedidoId,
           (itens?.[0] as { descricao: string | null } | undefined)?.descricao ?? null,
-          (ped as { prazo_entrega: string | null } | null)?.prazo_entrega ?? null
+          p?.prazo_entrega ?? null,
+          statusDaOrdem(p?.situacao_tiny ?? null),
+          p?.data_entrega ?? p?.data_envio ?? p?.data_faturamento ?? null
         )
         estado.ordens_criadas++
         orfaosRestantes--
@@ -403,7 +480,7 @@ export async function sincronizarPedidos(
   const concluido = estado.fase === 'detalhe' && estado.fila.length === 0 && orfaosRestantes <= 0
   const segundos = Math.round((Date.now() - inicio) / 1000)
   const mensagem = concluido
-    ? `Sincronizado: ${estado.pedidos_novos} pedidos novos, ${estado.pedidos_atualizados} atualizados, ${estado.ordens_criadas} ordens de produção criadas${estado.erros ? `, ${estado.erros} com erro` : ''}.`
+    ? `Sincronizado: ${estado.pedidos_novos} pedidos novos, ${estado.pedidos_atualizados} atualizados, ${estado.ordens_criadas} ordens criadas, ${estado.ordens_atualizadas} ordens atualizadas${estado.erros ? `, ${estado.erros} com erro` : ''}.`
     : estado.fase === 'lista'
       ? `Parcial: ${estado.ultima_pagina} de ${estado.total_paginas ?? '?'} páginas de pedidos.`
       : estado.fila.length > 0
@@ -416,6 +493,7 @@ export async function sincronizarPedidos(
     pedidos_novos: estado.pedidos_novos,
     pedidos_atualizados: estado.pedidos_atualizados,
     ordens_criadas: estado.ordens_criadas,
+    ordens_atualizadas: estado.ordens_atualizadas,
     erros: estado.erros,
     terminado_em: concluido ? new Date().toISOString() : null,
     ultima_execucao: new Date().toISOString(),
@@ -430,6 +508,7 @@ export async function sincronizarPedidos(
     pedidosNovos: estado.pedidos_novos,
     pedidosAtualizados: estado.pedidos_atualizados,
     ordensCriadas: estado.ordens_criadas,
+    ordensAtualizadas: estado.ordens_atualizadas,
     erros: estado.erros,
     pendentes: estado.fila.length,
     concluido,

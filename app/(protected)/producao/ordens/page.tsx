@@ -26,6 +26,7 @@ type ProgressoSync = {
   pedidosNovos: number
   pedidosAtualizados: number
   ordensCriadas: number
+  ordensAtualizadas: number
   erros: number
   pendentes: number
   concluido: boolean
@@ -201,7 +202,7 @@ export default function OrdensPage() {
           </div>
           <div className="mt-0.5 text-xs">
             {progresso.pedidosNovos} pedidos novos · {progresso.pedidosAtualizados} atualizados ·{' '}
-            {progresso.ordensCriadas} ordens criadas
+            {progresso.ordensCriadas} ordens criadas · {progresso.ordensAtualizadas} ordens atualizadas
             {progresso.erros > 0 ? ` · ${progresso.erros} com erro` : ''}
           </div>
         </div>

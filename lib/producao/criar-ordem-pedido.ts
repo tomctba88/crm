@@ -21,7 +21,11 @@ export async function criarOrdemDoPedido(
   admin: SupabaseClient,
   pedidoId: number,
   descricaoProduto: string | null,
-  dataPrevista: string | null
+  dataPrevista: string | null,
+  // Status vem da situação do pedido no Tiny: venda já entregue nasce
+  // CONCLUIDA, não na fila de produção.
+  status = 'AGUARDANDO',
+  dataConclusao: string | null = null
 ): Promise<{ id: number }> {
   // Idempotência pelo pedido: rodar o sync de novo não cria OP repetida.
   const { data: existente } = await admin
@@ -48,7 +52,9 @@ export async function criarOrdemDoPedido(
     pedido_id: pedidoId,
     pos_venda_id: null,
     tipo_produto_id: tipoProdutoId,
-    status: 'AGUARDANDO',
+    status,
+    status_sync: status,
+    data_conclusao: status === 'CONCLUIDO' ? dataConclusao : null,
     produto: descricaoProduto,
     data_prevista: dataPrevista,
     origem: 'tiny',
