@@ -54,6 +54,8 @@ export default function OrdensPage() {
   const [loading, setLoading] = useState(true)
   const [busca, setBusca] = useState('')
   const [filtroStatus, setFiltroStatus] = useState('Todos')
+  const [selecionadas, setSelecionadas] = useState<Set<number>>(new Set())
+  const [excluindo, setExcluindo] = useState(false)
   const [sincronizando, setSincronizando] = useState(false)
   const [progresso, setProgresso] = useState<ProgressoSync | null>(null)
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'erro'; texto: string } | null>(null)
@@ -71,6 +73,46 @@ export default function OrdensPage() {
     carregar()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supabase])
+
+  function alternarSelecao(id: number) {
+    setSelecionadas((atual) => {
+      const nova = new Set(atual)
+      if (nova.has(id)) nova.delete(id)
+      else nova.add(id)
+      return nova
+    })
+  }
+
+  // Excluir é definitivo: leva junto etapas, itens e peças da ordem. Quando a
+  // OP veio do Tiny, o pedido é marcado para não reabrir no próximo sync.
+  async function excluirSelecionadas() {
+    const ids = [...selecionadas]
+    if (ids.length === 0) return
+    if (!confirm(
+      `Excluir ${ids.length} ordem(ns) de produção?\n\n` +
+      'As etapas, os itens e os apontamentos ligados a elas são perdidos. ' +
+      'Ordens vindas do Tiny não serão recriadas na próxima sincronização.'
+    )) return
+
+    setExcluindo(true)
+    setAviso(null)
+    try {
+      const res = await fetch('/api/producao/ordens/excluir', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids }),
+      })
+      const json = await res.json()
+      if (json.error) throw new Error(json.error)
+      setAviso({ tipo: json.bloqueadas?.length ? 'erro' : 'ok', texto: json.mensagem })
+      setSelecionadas(new Set())
+      await carregar()
+    } catch (err) {
+      setAviso({ tipo: 'erro', texto: `Erro ao excluir: ${(err as Error).message}` })
+    } finally {
+      setExcluindo(false)
+    }
+  }
 
   // Traz os pedidos do Tiny dos últimos 90 dias e gera uma OP para cada um.
   // O servidor avança o que cabe no tempo dele; repetimos até concluir.
@@ -127,6 +169,16 @@ export default function OrdensPage() {
           <h1 className="text-2xl font-black text-[#0b1733]">Ordens de Produção</h1>
           <p className="text-sm text-slate-500">{loading ? 'Carregando...' : `${filtradas.length} ordem(s) exibida(s)`}</p>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+        {selecionadas.size > 0 && (
+          <button
+            onClick={excluirSelecionadas}
+            disabled={excluindo}
+            className="rounded-xl border border-red-300 bg-red-50 px-4 py-2 text-sm font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
+          >
+            {excluindo ? 'Excluindo…' : `🗑 Excluir ${selecionadas.size} selecionada(s)`}
+          </button>
+        )}
         <button
           onClick={sincronizarDoTiny}
           disabled={sincronizando}
@@ -135,6 +187,7 @@ export default function OrdensPage() {
         >
           {sincronizando ? 'Sincronizando…' : '⟳ Sincronizar pedidos (Tiny)'}
         </button>
+        </div>
       </div>
 
       {progresso && (
@@ -181,6 +234,16 @@ export default function OrdensPage() {
         <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: '700px' }}>
           <thead>
             <tr>
+              <th style={{ ...th, width: 38 }}>
+                <input
+                  type="checkbox"
+                  title="Selecionar todas as ordens exibidas"
+                  checked={filtradas.length > 0 && filtradas.every((o) => selecionadas.has(o.id))}
+                  onChange={(e) =>
+                    setSelecionadas(e.target.checked ? new Set(filtradas.map((o) => o.id)) : new Set())
+                  }
+                />
+              </th>
               {['Nº Ordem', 'Cliente', 'Produto', 'Responsável', 'Prazo', 'Status', ''].map((h) => (
                 <th key={h} style={th}>{h}</th>
               ))}
@@ -191,7 +254,10 @@ export default function OrdensPage() {
               const lead = o.leads
               const atrasada = o.data_prevista && o.data_prevista < hoje && o.status !== 'CONCLUIDO' && o.status !== 'CANCELADO'
               return (
-                <tr key={o.id} className="hover:bg-slate-50">
+                <tr key={o.id} className={`hover:bg-slate-50 ${selecionadas.has(o.id) ? 'bg-blue-50' : ''}`}>
+                  <td style={td}>
+                    <input type="checkbox" checked={selecionadas.has(o.id)} onChange={() => alternarSelecao(o.id)} />
+                  </td>
                   <td style={td}>
                     <span className="font-bold text-[#0b1733]">{o.numero}</span>
                     {o.origem === 'tiny' && (
@@ -224,7 +290,7 @@ export default function OrdensPage() {
               )
             })}
             {!loading && filtradas.length === 0 && (
-              <tr><td colSpan={7} style={td} className="text-center text-slate-400">Nenhuma ordem encontrada.</td></tr>
+              <tr><td colSpan={8} style={td} className="text-center text-slate-400">Nenhuma ordem encontrada.</td></tr>
             )}
           </tbody>
         </table>

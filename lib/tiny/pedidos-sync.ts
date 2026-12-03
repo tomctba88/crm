@@ -104,7 +104,7 @@ async function chamarTiny(
 async function gravarPedido(
   admin: SupabaseClient,
   ped: Record<string, unknown>
-): Promise<{ id: number; novo: boolean; descricao: string | null; prazo: string | null } | null> {
+): Promise<{ id: number; novo: boolean; descricao: string | null; prazo: string | null; gerarOp: boolean } | null> {
   const tinyId = String(ped.id ?? '')
   if (!tinyId) return null
 
@@ -134,11 +134,14 @@ async function gravarPedido(
     updated_at: new Date().toISOString(),
   }
 
+  // gerar_op=false significa que alguém apagou a OP de propósito; não reabrimos.
   const { data: jaExiste } = await admin
     .from('pedidos')
-    .select('id')
+    .select('id, gerar_op')
     .eq('tiny_id', tinyId)
     .maybeSingle()
+
+  const gerarOp = jaExiste ? (jaExiste as { gerar_op: boolean | null }).gerar_op !== false : true
 
   let pedidoId: number
   if (jaExiste) {
@@ -187,7 +190,7 @@ async function gravarPedido(
     descricaoPrincipal = texto(itens[0].descricao)
   }
 
-  return { id: pedidoId, novo: !jaExiste, descricao: descricaoPrincipal, prazo }
+  return { id: pedidoId, novo: !jaExiste, descricao: descricaoPrincipal, prazo, gerarOp }
 }
 
 export async function sincronizarPedidos(
@@ -300,7 +303,7 @@ export async function sincronizarPedidos(
         // Todo pedido vira OP (decisão do usuário), menos os cancelados —
         // não faz sentido abrir ordem para venda cancelada.
         const cancelado = statusGlobal(texto(ped.situacao)) === 'CANCELADO'
-        if (!cancelado) {
+        if (!cancelado && salvo.gerarOp) {
           // try/catch próprio: falhar a ordem não pode apagar o fato de que o
           // pedido foi gravado, mas também não pode passar em silêncio.
           try {
@@ -344,12 +347,14 @@ export async function sincronizarPedidos(
   // ─── FASE 3 · ORDENS ÓRFÃS ────────────────────────────────────────────────
   // Rede de segurança: pedido do Tiny que ficou sem OP (gravado numa execução
   // em que a criação falhou) é recuperado aqui, sem depender de novo ciclo.
+  let orfaosRestantes = 0
   if (estado.fase === 'detalhe' && estado.fila.length === 0 && restaTempo()) {
     const { data: pedidosTiny } = await admin
       .from('pedidos')
       .select('id, status_global')
       .eq('origem', 'tiny')
       .neq('status_global', 'CANCELADO')
+      .neq('gerar_op', false)
 
     const { data: comOrdem } = await admin
       .from('producao_ordens')
@@ -361,7 +366,11 @@ export async function sincronizarPedidos(
       .map((p) => (p as { id: number }).id)
       .filter((id) => !jaTem.has(id))
 
+    orfaosRestantes = orfaos.length
     for (const pedidoId of orfaos) {
+      // Sem tempo: o que sobrou fica para a próxima execução, e o sync NÃO se
+      // declara concluído — era assim que 85 pedidos ficavam sem ordem com a
+      // tela dizendo "Sincronizado".
       if (!restaTempo()) break
       try {
         const { data: itens } = await admin
@@ -382,20 +391,24 @@ export async function sincronizarPedidos(
           (ped as { prazo_entrega: string | null } | null)?.prazo_entrega ?? null
         )
         estado.ordens_criadas++
+        orfaosRestantes--
       } catch (e) {
         console.error(`OP órfã do pedido ${pedidoId}:`, e)
         estado.erros++
+        orfaosRestantes--
       }
     }
   }
 
-  const concluido = estado.fase === 'detalhe' && estado.fila.length === 0
+  const concluido = estado.fase === 'detalhe' && estado.fila.length === 0 && orfaosRestantes <= 0
   const segundos = Math.round((Date.now() - inicio) / 1000)
   const mensagem = concluido
     ? `Sincronizado: ${estado.pedidos_novos} pedidos novos, ${estado.pedidos_atualizados} atualizados, ${estado.ordens_criadas} ordens de produção criadas${estado.erros ? `, ${estado.erros} com erro` : ''}.`
     : estado.fase === 'lista'
       ? `Parcial: ${estado.ultima_pagina} de ${estado.total_paginas ?? '?'} páginas de pedidos.`
-      : `Parcial: faltam ${estado.fila.length} pedidos para detalhar.`
+      : estado.fila.length > 0
+        ? `Parcial: faltam ${estado.fila.length} pedidos para detalhar.`
+        : `Parcial: faltam ${orfaosRestantes} pedidos sem ordem de produção.`
 
   await admin.from('producao_sync_pedidos').update({
     fase: concluido ? 'ocioso' : estado.fase,
