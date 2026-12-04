@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase/browser-client'
+import { apenasOrdensDoTiny } from '@/lib/producao/origem-ordem'
 import {
   formatCurrency,
   formatNumero,
@@ -83,7 +84,7 @@ export default function ApontamentosPage() {
     const [f, mq, o, i, e, m, ins, rev, ap, pe] = await Promise.all([
       supabase.from('producao_funcionarios').select('id,nome,funcao,ativo').eq('ativo', true).order('nome'),
       supabase.from('producao_maquinas').select('id,nome,tipo,unidade_capacidade').eq('ativo', true).order('nome'),
-      supabase.from('producao_ordens').select('id,numero,status,produto').in('status', STATUS_ABERTOS).order('id', { ascending: false }),
+      apenasOrdensDoTiny(supabase.from('producao_ordens').select('id,numero,status,produto')).in('status', STATUS_ABERTOS).order('id', { ascending: false }),
       supabase.from('producao_ordem_itens').select('id,ordem_id,descricao,qtd_planejada'),
       supabase.from('producao_etapas').select('id,ordem_id,nome,sequencia,status').order('sequencia'),
       supabase.from('producao_motivos_perda').select('id,nome,categoria').eq('ativo', true).order('nome'),

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase/browser-client'
+import { apenasOrdensDoTiny } from '@/lib/producao/origem-ordem'
 import Link from 'next/link'
 
 type OrdemResumo = { id: number; numero: string; status: string; produto: string | null; responsavel: string | null; data_prevista: string | null; updated_at: string }
@@ -24,10 +25,11 @@ export default function ProducaoDashboard() {
   useEffect(() => {
     async function carregar() {
       const [{ data }, { data: estoque }] = await Promise.all([
-        supabase
-          .from('producao_ordens')
-          .select('id,numero,status,produto,responsavel,data_prevista,updated_at')
-          .order('id', { ascending: false }),
+        apenasOrdensDoTiny(
+          supabase
+            .from('producao_ordens')
+            .select('id,numero,status,produto,responsavel,data_prevista,updated_at')
+        ).order('id', { ascending: false }),
         supabase
           .from('producao_estoque_insumos')
           .select('insumo_id,quantidade_atual,ponto_reposicao,producao_insumos(nome,unidade)'),

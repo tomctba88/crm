@@ -8,6 +8,7 @@ import {
 import * as XLSX from 'xlsx'
 import { saveAs } from 'file-saver'
 import { createClient } from '@/lib/supabase/browser-client'
+import { apenasOrdensDoTiny } from '@/lib/producao/origem-ordem'
 import {
   agruparPerdas, agruparVolume, calcularTempos, curvaABC,
   estatisticasTempo, evolucaoProdutividade, evolucaoTempo,
@@ -92,8 +93,8 @@ export default function RelatoriosProducaoPage() {
 
   const carregar = useCallback(async () => {
     const [o, i, r, a, f, p, m, pc, cc, ch, ft, mq] = await Promise.all([
-      supabase.from('producao_ordens')
-        .select('id,numero,status,created_at,iniciada_em,concluida_em,data_prevista,responsavel'),
+      apenasOrdensDoTiny(supabase.from('producao_ordens')
+        .select('id,numero,status,created_at,iniciada_em,concluida_em,data_prevista,responsavel')),
       supabase.from('producao_ordem_itens')
         .select('id,ordem_id,produto_id,descricao,revestimento_id,qtd_planejada,qtd_produzida,qtd_perdida,valor_unitario,custo_unitario'),
       supabase.from('producao_revestimentos').select('id,nome,cor,material'),

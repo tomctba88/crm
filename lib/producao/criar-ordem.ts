@@ -1,5 +1,6 @@
 import { SupabaseClient } from '@supabase/supabase-js'
 import { proximoNumeroOrdem } from '@/lib/producao/numero-ordem'
+import { SO_ORDENS_DO_TINY } from '@/lib/producao/origem-ordem'
 
 export function matchTipoProduto(produto: string | null, tipos: { id: number; nome: string }[]): number | null {
   if (!produto) return tipos.find((t) => t.nome === 'Outros')?.id ?? null
@@ -64,6 +65,10 @@ export async function criarOrdemProducao(
   produto: string | null,
   responsavel: string | null
 ) {
+  // Por ora a Produção usa só as OPs do Tiny: fechar lead no CRM não abre OP.
+  // O pós-venda continua sendo criado normalmente por quem chama.
+  if (SO_ORDENS_DO_TINY) return null
+
   // Idempotência: só cria se ainda não existe para este pos_venda
   const { data: existente } = await admin
     .from('producao_ordens')

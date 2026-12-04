@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase/browser-client'
 import Link from 'next/link'
+import { apenasOrdensDoTiny } from '@/lib/producao/origem-ordem'
 import { linhasDaOrdem, type ItemParaLinha, type Linha, type LinhaManual } from '@/lib/producao/linha-ordem'
 
 const NOME_LINHA: Record<Linha, string> = { cadeiras: 'OP Cadeiras', moveis: 'OP Móveis' }
@@ -88,17 +89,16 @@ export default function OrdensLista({ linha }: { linha: Linha }) {
 
   async function carregar() {
     const base = 'id,numero,status,produto,responsavel,data_prevista,data_conclusao,created_at,origem,leads(nome_cliente,nome_empresa),pedidos(cliente_nome,tiny_numero),producao_tipos_produto(nome),producao_ordem_itens(descricao,producao_produtos(categoria,producao_categorias(caminho)))'
-    const comColuna = await supabase
-      .from('producao_ordens')
-      .select(`${base},linha`)
-      .order('id', { ascending: false })
+    const comColuna = await apenasOrdensDoTiny(
+      supabase.from('producao_ordens').select(`${base},linha`)
+    ).order('id', { ascending: false })
     let data: unknown[] | null = comColuna.data
     let error = comColuna.error
     // Migration 20240017 ainda não rodada: a coluna linha não existe. A lista
     // segue no automático, só a transferência fica indisponível.
     const semColuna = !!error && /linha/.test(error.message)
     if (semColuna) {
-      const semLinha = await supabase.from('producao_ordens').select(base).order('id', { ascending: false })
+      const semLinha = await apenasOrdensDoTiny(supabase.from('producao_ordens').select(base)).order('id', { ascending: false })
       data = semLinha.data
       error = semLinha.error
     }
