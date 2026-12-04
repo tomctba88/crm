@@ -55,6 +55,9 @@ export async function criarOrdemDoPedido(
     status,
     status_sync: status,
     data_conclusao: status === 'CONCLUIDO' ? dataConclusao : null,
+    // Nasce em andamento → começou agora. Concluída no Tiny sem data de
+    // início conhecida fica sem início, em vez de inventar uma.
+    iniciada_em: status === 'EM_ANDAMENTO' ? agora : null,
     produto: descricaoProduto,
     data_prevista: dataPrevista,
     origem: 'tiny',

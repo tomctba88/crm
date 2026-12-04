@@ -49,6 +49,16 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       return NextResponse.json({ error: 'Ordem não encontrada.' }, { status: 404 })
     }
 
+    // Data de início da OP: a primeira vez que ela entra em andamento. Só
+    // grava se ainda não tem — voltar e avançar de novo não muda o início.
+    if (novoStatus === 'EM_ANDAMENTO') {
+      await admin
+        .from('producao_ordens')
+        .update({ iniciada_em: agora })
+        .eq('id', Number(id))
+        .is('iniciada_em', null)
+    }
+
     // Ao concluir, o que foi planejado (menos o refugo) vira produzido nos itens
     // que ninguém apontou à mão — sem isso o volume da fábrica ficaria zerado.
     if (novoStatus === 'CONCLUIDO') {

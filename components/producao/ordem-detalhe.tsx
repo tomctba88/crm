@@ -8,11 +8,13 @@ import OrdemItens from '@/components/producao/ordem-itens'
 import OrdemPecas from '@/components/producao/ordem-pecas'
 import OrdemLinha from '@/components/producao/ordem-linha'
 import type { Linha } from '@/lib/producao/linha-ordem'
+import { fimDaOrdem, inicioDaOrdem } from '@/lib/producao/datas-ordem'
 
 type Etapa = { id: number; nome: string; sequencia: number; status: string; responsavel: string | null; data_inicio: string | null; data_conclusao: string | null; observacoes: string | null }
 type Ordem = {
   id: number; numero: string; status: string; produto: string | null; responsavel: string | null
   data_prevista: string | null; data_conclusao: string | null; observacoes: string | null; created_at: string
+  iniciada_em: string | null; concluida_em: string | null
   produto_id: number | null; pedido_id: number | null
   comprimento_pedido: number | null; largura_pedido: number | null; altura_pedido: number | null
   materiais_calculados: MaterialSnapshot[] | null
@@ -68,7 +70,7 @@ export default function OrdemDetalhe({ ordemId }: { ordemId: number }) {
   async function carregar() {
     const { data: ordemData } = await supabase
       .from('producao_ordens')
-      .select('id,numero,status,produto,responsavel,data_prevista,data_conclusao,observacoes,created_at,produto_id,pedido_id,comprimento_pedido,largura_pedido,altura_pedido,materiais_calculados,producao_tipos_produto(nome),leads(id,nome_cliente,nome_empresa,telefone,vendedor,produto_interesse,valor_orcamento),pos_vendas(id,status_pos_venda)')
+      .select('id,numero,status,produto,responsavel,data_prevista,data_conclusao,iniciada_em,concluida_em,observacoes,created_at,produto_id,pedido_id,comprimento_pedido,largura_pedido,altura_pedido,materiais_calculados,producao_tipos_produto(nome),leads(id,nome_cliente,nome_empresa,telefone,vendedor,produto_interesse,valor_orcamento),pos_vendas(id,status_pos_venda)')
       .eq('id', ordemId)
       .single()
 
@@ -383,6 +385,8 @@ export default function OrdemDetalhe({ ordemId }: { ordemId: number }) {
                 <div className="flex justify-between"><dt className="text-slate-500">Responsável</dt><dd className="font-semibold">{ordem.responsavel || '-'}</dd></div>
                 <div className="flex justify-between"><dt className="text-slate-500">Prazo</dt><dd className="font-semibold">{formatDate(ordem.data_prevista)}</dd></div>
                 <div className="flex justify-between"><dt className="text-slate-500">Criada em</dt><dd className="font-semibold">{formatDate(ordem.created_at)}</dd></div>
+                <div className="flex justify-between"><dt className="text-slate-500">Início</dt><dd className="font-semibold">{inicioDaOrdem(ordem) || '-'}</dd></div>
+                <div className="flex justify-between"><dt className="text-slate-500">Conclusão</dt><dd className="font-semibold text-green-700">{fimDaOrdem(ordem) || '-'}</dd></div>
                 {posVenda && <div className="flex justify-between"><dt className="text-slate-500">Pós-vendas</dt><dd className="font-semibold">{posVenda.status_pos_venda}</dd></div>}
                 {ordem.observacoes && <div><dt className="text-slate-500">Observações</dt><dd className="mt-1 text-slate-700">{ordem.observacoes}</dd></div>}
               </dl>

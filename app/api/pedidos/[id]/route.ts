@@ -31,7 +31,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     const [{ data: pedido, error }, { data: itens }, { data: ordens }] = await Promise.all([
       db.from('pedidos').select('*, clientes(nome_cliente, nome_empresa, telefone, uf)').eq('id', pedidoId).maybeSingle(),
       db.from('pedido_itens').select('*, producao_produtos(nome, sku)').eq('pedido_id', pedidoId).order('id'),
-      db.from('producao_ordens').select('id, numero, status, data_prevista').eq('pedido_id', pedidoId).order('id'),
+      db.from('producao_ordens').select('id, numero, status, data_prevista, iniciada_em, concluida_em, data_conclusao').eq('pedido_id', pedidoId).order('id'),
     ])
 
     if (error) return NextResponse.json({ error: error.message }, { status: 400 })

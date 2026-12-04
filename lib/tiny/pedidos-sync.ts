@@ -373,6 +373,13 @@ export async function sincronizarPedidos(
                     salvo.statusOrdem === 'CONCLUIDO' ? (o.data_conclusao ?? salvo.dataConclusao) : null,
                   updated_at: new Date().toISOString(),
                 }).eq('id', o.id)
+                // Entrou em andamento pelo Tiny: marca o início, se ainda não tem
+                if (salvo.statusOrdem === 'EM_ANDAMENTO') {
+                  await admin.from('producao_ordens')
+                    .update({ iniciada_em: new Date().toISOString() })
+                    .eq('id', o.id)
+                    .is('iniciada_em', null)
+                }
                 estado.ordens_atualizadas++
               } else if (intocada && o.status === 'CONCLUIDO' && !o.data_conclusao && salvo.dataConclusao) {
                 // Fecha a data das ordens que o backfill da migration concluiu

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
+import { fimDaOrdem, inicioDaOrdem } from '@/lib/producao/datas-ordem'
 
 type Cliente = { nome_cliente: string | null; nome_empresa: string | null; telefone: string | null; uf: string | null }
 type Pedido = {
@@ -32,7 +33,10 @@ type Item = {
   subtotal: number
   producao_produtos: { nome: string; sku: string | null } | null
 }
-type Ordem = { id: number; numero: string; status: string; data_prevista: string | null }
+type Ordem = {
+  id: number; numero: string; status: string; data_prevista: string | null
+  iniciada_em: string | null; concluida_em: string | null; data_conclusao: string | null
+}
 type ProdutoBusca = { id: number; nome: string; sku: string | null; preco: number }
 
 const card = 'bg-white border border-slate-200 rounded-2xl p-5 shadow-sm'
@@ -409,6 +413,10 @@ export default function PedidoDetalhe({ pedidoId }: { pedidoId: number }) {
               >
                 <span className="font-semibold text-[#1b4fd6]">{o.numero}</span>
                 <span className="ml-2 text-xs text-slate-500">{o.status}</span>
+                <div className="mt-0.5 text-xs text-slate-500">
+                  Início: {inicioDaOrdem(o) || '-'} · Conclusão:{' '}
+                  <span className={fimDaOrdem(o) ? 'font-semibold text-green-700' : ''}>{fimDaOrdem(o) || '-'}</span>
+                </div>
               </Link>
             ))}
           </div>

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase/browser-client'
 import Link from 'next/link'
 import { apenasOrdensDoTiny } from '@/lib/producao/origem-ordem'
+import { fimDaOrdem, inicioDaOrdem } from '@/lib/producao/datas-ordem'
 import { linhasDaOrdem, type ItemParaLinha, type Linha, type LinhaManual } from '@/lib/producao/linha-ordem'
 
 const NOME_LINHA: Record<Linha, string> = { cadeiras: 'OP Cadeiras', moveis: 'OP Móveis' }
@@ -21,6 +22,8 @@ type Ordem = {
   responsavel: string | null
   data_prevista: string | null
   data_conclusao: string | null
+  iniciada_em: string | null
+  concluida_em: string | null
   created_at: string
   origem: string | null
   leads: { nome_cliente: string; nome_empresa: string | null } | null
@@ -88,7 +91,7 @@ export default function OrdensLista({ linha }: { linha: Linha }) {
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'erro'; texto: string } | null>(null)
 
   async function carregar() {
-    const base = 'id,numero,status,produto,responsavel,data_prevista,data_conclusao,created_at,origem,leads(nome_cliente,nome_empresa),pedidos(cliente_nome,tiny_numero),producao_tipos_produto(nome),producao_ordem_itens(descricao,producao_produtos(categoria,producao_categorias(caminho)))'
+    const base = 'id,numero,status,produto,responsavel,data_prevista,data_conclusao,iniciada_em,concluida_em,created_at,origem,leads(nome_cliente,nome_empresa),pedidos(cliente_nome,tiny_numero),producao_tipos_produto(nome),producao_ordem_itens(descricao,producao_produtos(categoria,producao_categorias(caminho)))'
     const comColuna = await apenasOrdensDoTiny(
       supabase.from('producao_ordens').select(`${base},linha`)
     ).order('id', { ascending: false })
@@ -341,7 +344,7 @@ export default function OrdensLista({ linha }: { linha: Linha }) {
       </div>
 
       <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: '700px' }}>
+        <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: '900px' }}>
           <thead>
             <tr>
               <th style={{ ...th, width: 38 }}>
@@ -354,7 +357,7 @@ export default function OrdensLista({ linha }: { linha: Linha }) {
                   }
                 />
               </th>
-              {['Nº Ordem', 'Cliente', 'Produto', 'Responsável', 'Prazo', 'Status', ''].map((h) => (
+              {['Nº Ordem', 'Cliente', 'Produto', 'Responsável', 'Prazo', 'Início', 'Conclusão', 'Status', ''].map((h) => (
                 <th key={h} style={th}>{h}</th>
               ))}
             </tr>
@@ -403,6 +406,10 @@ export default function OrdensLista({ linha }: { linha: Linha }) {
                     <span className={atrasada ? 'font-semibold text-orange-600' : ''}>{formatDate(o.data_prevista)}</span>
                     {atrasada && <span className="ml-1 text-xs text-orange-500">⚠</span>}
                   </td>
+                  <td style={td}>{inicioDaOrdem(o) || '-'}</td>
+                  <td style={td}>
+                    <span className={fimDaOrdem(o) ? 'font-semibold text-green-700' : ''}>{fimDaOrdem(o) || '-'}</span>
+                  </td>
                   <td style={td}>
                     <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${STATUS_COR[o.status] || 'bg-slate-100 text-slate-600'}`}>
                       {o.status.replace('_', ' ')}
@@ -417,7 +424,7 @@ export default function OrdensLista({ linha }: { linha: Linha }) {
               )
             })}
             {!loading && filtradas.length === 0 && (
-              <tr><td colSpan={8} style={td} className="text-center text-slate-400">Nenhuma ordem encontrada.</td></tr>
+              <tr><td colSpan={10} style={td} className="text-center text-slate-400">Nenhuma ordem encontrada.</td></tr>
             )}
           </tbody>
         </table>
