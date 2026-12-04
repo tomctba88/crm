@@ -48,6 +48,16 @@ function linhasDoTexto(texto: string | null | undefined): Set<Linha> {
   return achadas
 }
 
+// Linha de UM item: categoria do produto, depois o texto da descrição.
+// Usado pelo dashboard para dividir o que foi produzido num pedido misto.
+export function linhaDoItem(item: ItemParaLinha): Linha | null {
+  const p = item.producao_produtos
+  const pelaCategoria = linhaDaCategoria(p?.producao_categorias?.caminho) ?? linhaDaCategoria(p?.categoria)
+  if (pelaCategoria) return pelaCategoria
+  const pelaDescricao = linhasDoTexto(item.descricao)
+  return pelaDescricao.size === 1 ? [...pelaDescricao][0] : null
+}
+
 export type ItemParaLinha = {
   descricao: string | null
   producao_produtos: {

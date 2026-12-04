@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/browser-client'
 import Link from 'next/link'
 import { apenasOrdensDoTiny } from '@/lib/producao/origem-ordem'
 import { fimDaOrdem, inicioDaOrdem } from '@/lib/producao/datas-ordem'
+import { valorDaOrdem } from '@/lib/producao/dashboard'
 import { linhasDaOrdem, type ItemParaLinha, type Linha, type LinhaManual } from '@/lib/producao/linha-ordem'
 
 const NOME_LINHA: Record<Linha, string> = { cadeiras: 'OP Cadeiras', moveis: 'OP Móveis' }
@@ -28,9 +29,9 @@ type Ordem = {
   origem: string | null
   leads: { nome_cliente: string; nome_empresa: string | null } | null
   // OP vinda do Tiny não tem lead; o cliente vem pelo pedido
-  pedidos: { cliente_nome: string | null; tiny_numero: string | null; data_pedido: string | null } | null
+  pedidos: { cliente_nome: string | null; tiny_numero: string | null; data_pedido: string | null; valor_produtos: number | null; valor_total: number | null } | null
   producao_tipos_produto: { nome: string } | null
-  producao_ordem_itens: ItemParaLinha[] | null
+  producao_ordem_itens: (ItemParaLinha & { qtd_planejada: number | null; valor_unitario: number | null })[] | null
   // calculado no cliente a partir das categorias dos itens
   linha?: LinhaManual
   linhas: Set<Linha>
@@ -91,7 +92,7 @@ export default function OrdensLista({ linha }: { linha: Linha }) {
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'erro'; texto: string } | null>(null)
 
   async function carregar() {
-    const base = 'id,numero,status,produto,responsavel,data_prevista,data_conclusao,iniciada_em,concluida_em,created_at,origem,leads(nome_cliente,nome_empresa),pedidos(cliente_nome,tiny_numero,data_pedido),producao_tipos_produto(nome),producao_ordem_itens(descricao,producao_produtos(categoria,producao_categorias(caminho)))'
+    const base = 'id,numero,status,produto,responsavel,data_prevista,data_conclusao,iniciada_em,concluida_em,created_at,origem,leads(nome_cliente,nome_empresa),pedidos(cliente_nome,tiny_numero,data_pedido,valor_produtos,valor_total),producao_tipos_produto(nome),producao_ordem_itens(descricao,qtd_planejada,valor_unitario,producao_produtos(categoria,producao_categorias(caminho)))'
     const comColuna = await apenasOrdensDoTiny(
       supabase.from('producao_ordens').select(`${base},linha`)
     ).order('id', { ascending: false })
@@ -357,7 +358,7 @@ export default function OrdensLista({ linha }: { linha: Linha }) {
                   }
                 />
               </th>
-              {['Nº Ordem', 'Cliente', 'Produto', 'Responsável', 'Prazo', 'Início', 'Conclusão', 'Status', ''].map((h) => (
+              {['Nº Ordem', 'Cliente', 'Produto', 'Responsável', 'Valor', 'Prazo', 'Início', 'Conclusão', 'Status', ''].map((h) => (
                 <th key={h} style={th}>{h}</th>
               ))}
             </tr>
@@ -402,6 +403,7 @@ export default function OrdensLista({ linha }: { linha: Linha }) {
                     )}
                   </td>
                   <td style={td}>{o.responsavel || '-'}</td>
+                  <td style={{ ...td, whiteSpace: 'nowrap', fontWeight: 600 }}>{valorDaOrdem(o) > 0 ? valorDaOrdem(o).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : '-'}</td>
                   <td style={td}>
                     <span className={atrasada ? 'font-semibold text-orange-600' : ''}>{formatDate(o.data_prevista)}</span>
                     {atrasada && <span className="ml-1 text-xs text-orange-500">⚠</span>}
@@ -424,7 +426,7 @@ export default function OrdensLista({ linha }: { linha: Linha }) {
               )
             })}
             {!loading && filtradas.length === 0 && (
-              <tr><td colSpan={10} style={td} className="text-center text-slate-400">Nenhuma ordem encontrada.</td></tr>
+              <tr><td colSpan={11} style={td} className="text-center text-slate-400">Nenhuma ordem encontrada.</td></tr>
             )}
           </tbody>
         </table>
