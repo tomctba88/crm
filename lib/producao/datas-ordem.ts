@@ -1,7 +1,9 @@
 // Datas de início e fim de uma OP, como aparecem nas telas.
 //
-// Início = iniciada_em: a primeira vez que a OP entrou em andamento (pela
-//          etapa, pelo botão de status ou pelo sync do Tiny).
+// Início = data do pedido no Tiny (decisão do usuário em 03/12/2026). Sem
+//          pedido do Tiny, cai em iniciada_em: a primeira vez que a OP entrou
+//          em andamento. Só exibição — iniciada_em continua sendo o carimbo
+//          dos indicadores de tempo (fila × execução) e não é alterado.
 // Fim    = só quando a OP está CONCLUÍDA. data_conclusao vem primeiro porque,
 //          nas OPs do Tiny, é a data real de entrega do pedido; concluida_em é
 //          o carimbo de quando alguém concluiu aqui.
@@ -11,6 +13,8 @@ export type DatasOrdem = {
   iniciada_em?: string | null
   concluida_em?: string | null
   data_conclusao?: string | null
+  // pedido de origem, quando a consulta traz (embed pedidos(data_pedido))
+  pedidos?: { data_pedido?: string | null } | null
 }
 
 function dataBR(valor: string | null | undefined): string | null {
@@ -25,8 +29,8 @@ function dataBR(valor: string | null | undefined): string | null {
   return dt.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })
 }
 
-export function inicioDaOrdem(o: DatasOrdem): string | null {
-  return dataBR(o.iniciada_em)
+export function inicioDaOrdem(o: DatasOrdem, dataPedido?: string | null): string | null {
+  return dataBR(dataPedido ?? o.pedidos?.data_pedido) ?? dataBR(o.iniciada_em)
 }
 
 export function fimDaOrdem(o: DatasOrdem): string | null {

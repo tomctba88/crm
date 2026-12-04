@@ -15,6 +15,7 @@ type Pedido = {
   uf: string | null
   cidade: string | null
   prazo_entrega: string | null
+  data_pedido?: string | null // pedidos do Tiny
   valor_produtos: number | null
   valor_frete: number | null
   valor_desconto: number | null
@@ -414,7 +415,7 @@ export default function PedidoDetalhe({ pedidoId }: { pedidoId: number }) {
                 <span className="font-semibold text-[#1b4fd6]">{o.numero}</span>
                 <span className="ml-2 text-xs text-slate-500">{o.status}</span>
                 <div className="mt-0.5 text-xs text-slate-500">
-                  Início: {inicioDaOrdem(o) || '-'} · Conclusão:{' '}
+                  Início: {inicioDaOrdem(o, pedido?.data_pedido) || '-'} · Conclusão:{' '}
                   <span className={fimDaOrdem(o) ? 'font-semibold text-green-700' : ''}>{fimDaOrdem(o) || '-'}</span>
                 </div>
               </Link>

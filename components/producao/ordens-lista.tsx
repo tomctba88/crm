@@ -28,7 +28,7 @@ type Ordem = {
   origem: string | null
   leads: { nome_cliente: string; nome_empresa: string | null } | null
   // OP vinda do Tiny não tem lead; o cliente vem pelo pedido
-  pedidos: { cliente_nome: string | null; tiny_numero: string | null } | null
+  pedidos: { cliente_nome: string | null; tiny_numero: string | null; data_pedido: string | null } | null
   producao_tipos_produto: { nome: string } | null
   producao_ordem_itens: ItemParaLinha[] | null
   // calculado no cliente a partir das categorias dos itens
@@ -91,7 +91,7 @@ export default function OrdensLista({ linha }: { linha: Linha }) {
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'erro'; texto: string } | null>(null)
 
   async function carregar() {
-    const base = 'id,numero,status,produto,responsavel,data_prevista,data_conclusao,iniciada_em,concluida_em,created_at,origem,leads(nome_cliente,nome_empresa),pedidos(cliente_nome,tiny_numero),producao_tipos_produto(nome),producao_ordem_itens(descricao,producao_produtos(categoria,producao_categorias(caminho)))'
+    const base = 'id,numero,status,produto,responsavel,data_prevista,data_conclusao,iniciada_em,concluida_em,created_at,origem,leads(nome_cliente,nome_empresa),pedidos(cliente_nome,tiny_numero,data_pedido),producao_tipos_produto(nome),producao_ordem_itens(descricao,producao_produtos(categoria,producao_categorias(caminho)))'
     const comColuna = await apenasOrdensDoTiny(
       supabase.from('producao_ordens').select(`${base},linha`)
     ).order('id', { ascending: false })

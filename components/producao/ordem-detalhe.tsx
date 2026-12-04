@@ -15,6 +15,7 @@ type Ordem = {
   id: number; numero: string; status: string; produto: string | null; responsavel: string | null
   data_prevista: string | null; data_conclusao: string | null; observacoes: string | null; created_at: string
   iniciada_em: string | null; concluida_em: string | null
+  pedidos: { data_pedido: string | null } | null
   produto_id: number | null; pedido_id: number | null
   comprimento_pedido: number | null; largura_pedido: number | null; altura_pedido: number | null
   materiais_calculados: MaterialSnapshot[] | null
@@ -70,7 +71,7 @@ export default function OrdemDetalhe({ ordemId }: { ordemId: number }) {
   async function carregar() {
     const { data: ordemData } = await supabase
       .from('producao_ordens')
-      .select('id,numero,status,produto,responsavel,data_prevista,data_conclusao,iniciada_em,concluida_em,observacoes,created_at,produto_id,pedido_id,comprimento_pedido,largura_pedido,altura_pedido,materiais_calculados,producao_tipos_produto(nome),leads(id,nome_cliente,nome_empresa,telefone,vendedor,produto_interesse,valor_orcamento),pos_vendas(id,status_pos_venda)')
+      .select('id,numero,status,produto,responsavel,data_prevista,data_conclusao,iniciada_em,concluida_em,observacoes,created_at,produto_id,pedido_id,comprimento_pedido,largura_pedido,altura_pedido,materiais_calculados,producao_tipos_produto(nome),pedidos(data_pedido),leads(id,nome_cliente,nome_empresa,telefone,vendedor,produto_interesse,valor_orcamento),pos_vendas(id,status_pos_venda)')
       .eq('id', ordemId)
       .single()
 
